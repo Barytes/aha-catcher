@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Aha! Catcher</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            padding: 20px;
+        }
+
+        h1 {
+            color: white;
+            margin-bottom: 30px;
+            font-size: 2.5rem;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.2);
+        }
+
+        #captureBtn {
+            font-size: 1.8rem;
+            padding: 30px 60px;
+            border: none;
+            border-radius: 50px;
+            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            color: white;
+            cursor: pointer;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+            transition: all 0.3s ease;
+            margin-bottom: 30px;
+        }
+
+        #captureBtn:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 15px 50px rgba(0,0,0,0.4);
+        }
+
+        #captureBtn:active {
+            transform: translateY(0);
+        }
+
+        #captureBtn:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        #captureBtn.recording {
+            animation: pulse 1s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+
+        #status {
+            color: white;
+            margin-bottom: 20px;
+            font-size: 1rem;
+            opacity: 0.9;
+        }
+
+        #result {
+            background: white;
+            border-radius: 20px;
+            padding: 30px;
+            max-width: 800px;
+            width: 100%;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+            display: none;
+        }
+
+        #result.visible {
+            display: block;
+            animation: fadeIn 0.5s ease;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .section {
+            margin-bottom: 25px;
+        }
+
+        .section:last-child {
+            margin-bottom: 0;
+        }
+
+        .section-title {
+            font-size: 1.2rem;
+            font-weight: 600;
+            color: #667eea;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .section-content {
+            font-size: 1rem;
+            line-height: 1.6;
+            color: #333;
+            background: #f8f9fa;
+            padding: 15px;
+            border-radius: 10px;
+            border-left: 4px solid #667eea;
+        }
+
+        .loading {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid rgba(255,255,255,0.3);
+            border-radius: 50%;
+            border-top-color: white;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <h1>🎯 Aha! Catcher</h1>
+    <button id="captureBtn">Capture Aha!</button>
+    <div id="status"></div>
+    <div id="result"></div>
+
+    <script>
+        // Configuration - use local proxy to avoid CORS issues
+        const PROXY_URL = '';  // Same origin, FastAPI serves both API and static files
+        const BUFFER_DURATION_SECONDS = 30;
+
+        // Audio recording state
+        let mediaRecorder = null;
+        let audioChunks = [];
+        let audioContext = null;
+        let mediaStream = null;
+        let recordedChunks = [];
+        let isRecording = false;
+
+        const captureBtn = document.getElementById('captureBtn');
+        const statusEl = document.getElementById('status');
+        const resultEl = document.getElementById('result');
+
+        // Get supported MIME type
+        function getSupportedMimeType() {
+            const types = [
+                'audio/webm;codecs=opus',
+                'audio/webm',
+                'audio/ogg;codecs=opus',
+                'audio/mp4'
+            ];
+            for (const type of types) {
+                if (MediaRecorder.isTypeSupported(type)) {
+                    return type;
+                }
+            }
+            return '';
+        }
+
+        // Initialize continuous recording
+        async function initRecording() {
+            try {
+                mediaStream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        sampleRate: 44100,
+                        channelCount: 1,
+                        echoCancellation: true,
+                        noiseSuppression: false
+                    }
+                });
+
+                const mimeType = getSupportedMimeType();
+                console.log('Using MIME type:', mimeType);
+
+                const options = mimeType ? { mimeType } : {};
+                mediaRecorder = new MediaRecorder(mediaStream, options);
+
+                mediaRecorder.ondataavailable = (event) => {
+                    console.log('Data available:', event.data.size, 'bytes');
+                    if (event.data.size > 0) {
+                        recordedChunks.push(event.data);
+
+                        // Keep only the last 30 seconds of data
+                        // Remove old chunks if we have too much data
+                        while (recordedChunks.length > 15) {
+                            recordedChunks.shift();
+                        }
+                    }
+                };
+
+                mediaRecorder.onerror = (event) => {
+                    console.error('MediaRecorder error:', event.error);
+                };
+
+                mediaRecorder.start(3000); // Collect data every 3 seconds
+                isRecording = true;
+                statusEl.textContent = '🎤 Listening... (recording last 30 seconds)';
+                console.log('Recording initialized, isRecording:', isRecording);
+            } catch (error) {
+                console.error('Error initializing recording:', error);
+                statusEl.textContent = '❌ Microphone access denied. Please allow microphone access and refresh.';
+            }
+        }
+
+        // Get the current 30-second audio buffer as a Blob
+        function getAudioBuffer() {
+            return new Blob(recordedChunks, { type: 'audio/webm;codecs=opus' });
+        }
+
+        // Transcribe audio using the local proxy
+        async function transcribeAudio(audioBlob) {
+            const formData = new FormData();
+            formData.append('audio_file', audioBlob, 'recording.webm');
+
+            const response = await fetch(`${PROXY_URL}/transcribe`, {
+                method: 'POST',
+                body: formData
+            });
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                throw new Error(`Transcription failed: ${response.status} - ${errorText}`);
+            }
+
+            return await response.json();
+        }
+
+        // Search for research on the topic
+        async function searchResearch(query) {
+            const response = await fetch(`${PROXY_URL}/search`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    keywords: [query]
+                })
+            });
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                throw new Error(`Search failed: ${response.status} - ${errorText}`);
+            }
+
+            return await response.json();
+        }
+
+        // Format search results into a readable summary
+        function formatResearchSummary(searchResult) {
+            let summary = '';
+
+            if (searchResult.results && searchResult.results.length > 0) {
+                const results = searchResult.results[0]?.results || [];
+
+                if (results.length > 0) {
+                    summary = results.slice(0, 3).map(r => {
+                        return `• ${r.title}\n  ${r.content}\n  Source: ${r.url}`;
+                    }).join('\n\n');
+                }
+            }
+
+            if (searchResult.summary) {
+                summary = searchResult.summary + '\n\n' + summary;
+            }
+
+            return summary || 'No research results found.';
+        }
+
+        // Display results
+        function displayResults(transcription, researchSummary) {
+            resultEl.innerHTML = `
+                <div class="section">
+                    <div class="section-title">📝 Transcription</div>
+                    <div class="section-content">${transcription}</div>
+                </div>
+                <div class="section">
+                    <div class="section-title">🔍 Research Summary</div>
+                    <div class="section-content" style="white-space: pre-line;">${researchSummary}</div>
+                </div>
+            `;
+            resultEl.classList.add('visible');
+        }
+
+        // Handle capture button click
+        async function handleCapture() {
+            if (!isRecording) {
+                statusEl.textContent = 'Not recording yet, please wait...';
+                return;
+            }
+
+            captureBtn.disabled = true;
+            captureBtn.textContent = 'Processing...';
+            statusEl.textContent = '🔄 Transcribing audio...';
+            resultEl.classList.remove('visible');
+
+            try {
+                // Get the 30-second audio buffer
+                const audioBlob = getAudioBuffer();
+
+                // Transcribe the audio
+                const transcriptionResult = await transcribeAudio(audioBlob);
+                const transcript = transcriptionResult.text;
+
+                console.log('Transcription:', transcript);
+
+                statusEl.textContent = '🔍 Researching your idea...';
+
+                // Extract key topics from transcription for research
+                // Use a simple approach: use the entire transcript as the search query
+                const searchResult = await searchResearch(transcript);
+                const researchSummary = formatResearchSummary(searchResult);
+
+                console.log('Research:', researchSummary);
+
+                // Display results
+                displayResults(transcript, researchSummary);
+                statusEl.textContent = '✅ Aha! captured successfully!';
+
+            } catch (error) {
+                console.error('Error:', error);
+                statusEl.textContent = `❌ Error: ${error.message}`;
+            } finally {
+                captureBtn.disabled = false;
+                captureBtn.textContent = 'Capture Aha!';
+            }
+        }
+
+        // Event listeners
+        captureBtn.addEventListener('click', handleCapture);
+
+        // Start recording on page load
+        window.addEventListener('load', () => {
+            statusEl.textContent = '🎤 Initializing microphone...';
+            initRecording();
+        });
+    </script>
+</body>
+</html>
